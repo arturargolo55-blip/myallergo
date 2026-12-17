@@ -29,6 +29,8 @@ import { ALLERGENS, CUSTOM_PREFIX, migrateAllergies, needsMigration } from '../l
 import { formatAmount, shouldShowClarifyingQuestion } from '../lib/analysis';
 import { appendMessage, clearConversation, deleteConversation, loadConversation } from '../lib/chatStore';
 import { AnalysisEditor } from '../components/AnalysisEditor';
+import { DisclaimerModal } from '../components/Disclaimer';
+import { acceptDisclaimer, needsDisclaimer } from '../lib/disclaimer';
 
 /** Localized allergen label: canonical IDs via i18n, custom entries as their text. */
 function allergenLabel(id: string, t: TFunction): string {
@@ -1300,6 +1302,7 @@ function MealAnalysisBadge({ log }: { log: MealLog }) {
       )}
 
       <p className="text-[11px] text-gray-400 dark:text-gray-500 italic">{t('ai.hiddenNote')}</p>
+      <p className="text-[11px] text-gray-400 dark:text-gray-500 italic">{t('disclaimer.resultLine')}</p>
     </div>
   );
 }
@@ -1744,6 +1747,8 @@ export default function DashboardPage() {
   const [listView, setListView] = useState<'day' | 'all'>('day');
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [showThemeMenu, setShowThemeMenu] = useState(false);
+  // 'gate' = must accept to continue (first run / new version); 'view' = read-only from settings.
+  const [disclaimer, setDisclaimer] = useState<'gate' | 'view' | null>(null);
 
   const [editLog, setEditLog] = useState<MealLog | null>(null);
   const [editMode, setEditMode] = useState<'meal' | 'reaction' | null>(null);
@@ -1774,6 +1779,10 @@ export default function DashboardPage() {
       localStorage.setItem(STORAGE_KEYS.PROFILE, JSON.stringify(loaded));
     }
     setProfile(loaded);
+
+    // Returning users who never accepted the disclaimer (or accepted an older version)
+    // must accept it before continuing. New users accept it during onboarding.
+    if (needsDisclaimer()) setDisclaimer('gate');
 
     const rawLogs = localStorage.getItem(STORAGE_KEYS.LOGS);
     if (rawLogs) {
@@ -2112,6 +2121,13 @@ export default function DashboardPage() {
         <EditReactionModal log={editLog} onSave={saveEdit} onClose={closeEdit} />
       )}
 
+      {disclaimer && (
+        <DisclaimerModal
+          onAccept={disclaimer === 'gate' ? () => { acceptDisclaimer(); setDisclaimer(null); } : undefined}
+          onClose={disclaimer === 'view' ? () => setDisclaimer(null) : undefined}
+        />
+      )}
+
       {/* Header */}
       <header className="bg-white/90 dark:bg-gray-900/90 backdrop-blur-xl border-b border-gray-200/70 dark:border-gray-800/70 sticky top-0 z-30">
         <div className="max-w-lg mx-auto px-4 py-3.5 flex items-center justify-between gap-3">
@@ -2183,6 +2199,20 @@ export default function DashboardPage() {
                       </button>
                     ))}
                   </div>
+                </div>
+
+                {/* Legal & safety */}
+                <div className="mt-3 pt-3 border-t border-gray-100 dark:border-gray-800">
+                  <button
+                    onClick={() => {
+                      setDisclaimer('view');
+                      setShowThemeMenu(false);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800"
+                  >
+                    <span>⚖️</span>
+                    <span>{t('settings.legal')}</span>
+                  </button>
                 </div>
               </div>
             )}

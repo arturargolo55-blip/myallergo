@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import { STORAGE_KEYS, UserProfile } from '../types';
 import { ALLERGENS, CUSTOM_PREFIX } from '../lib/allergens';
 import { useLanguage } from '../components/LanguageProvider';
+import { DisclaimerContent } from '../components/Disclaimer';
+import { acceptDisclaimer } from '../lib/disclaimer';
 
 export default function OnboardingPage() {
   const router = useRouter();
@@ -13,7 +15,7 @@ export default function OnboardingPage() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]); // canonical allergen IDs
   const [customAllergy, setCustomAllergy] = useState('');
   const [customAllergies, setCustomAllergies] = useState<string[]>([]);
-  const [step, setStep] = useState<1 | 2>(1);
+  const [step, setStep] = useState<1 | 2 | 3>(1);
   const [error, setError] = useState('');
 
   const handleNameNext = () => {
@@ -50,6 +52,8 @@ export default function OnboardingPage() {
       allergies,
       createdAt: new Date().toISOString(),
     };
+    // The disclaimer was explicitly accepted at step 2 before reaching allergies.
+    acceptDisclaimer();
     localStorage.setItem(STORAGE_KEYS.PROFILE, JSON.stringify(profile));
     router.replace('/dashboard');
   };
@@ -71,6 +75,7 @@ export default function OnboardingPage() {
           <div className="flex items-center gap-2 mb-6">
             <div className={`flex-1 h-1.5 rounded-full transition-colors duration-500 ${step >= 1 ? 'bg-green-500' : 'bg-gray-200 dark:bg-gray-700'}`} />
             <div className={`flex-1 h-1.5 rounded-full transition-colors duration-500 ${step >= 2 ? 'bg-green-500' : 'bg-gray-200 dark:bg-gray-700'}`} />
+            <div className={`flex-1 h-1.5 rounded-full transition-colors duration-500 ${step >= 3 ? 'bg-green-500' : 'bg-gray-200 dark:bg-gray-700'}`} />
           </div>
 
           {step === 1 && (
@@ -108,6 +113,32 @@ export default function OnboardingPage() {
           )}
 
           {step === 2 && (
+            <div className="animate-fade-slide-up">
+              <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-1">
+                {t('disclaimer.title')}
+              </h2>
+              <p className="text-gray-500 dark:text-gray-400 text-sm mb-4">{t('onboarding.subtitle')}</p>
+
+              <DisclaimerContent t={t} />
+
+              <div className="flex gap-3 mt-6">
+                <button
+                  onClick={() => setStep(1)}
+                  className="press flex-1 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 font-semibold py-3.5 px-4 rounded-xl"
+                >
+                  {t('onboarding.back')}
+                </button>
+                <button
+                  onClick={() => setStep(3)}
+                  className="cta-green press flex-1 text-white font-semibold py-3.5 px-4 rounded-xl"
+                >
+                  {t('disclaimer.agree')}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {step === 3 && (
             <div className="animate-fade-slide-up">
               <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-1">
                 {t('onboarding.step2.title')}
@@ -174,7 +205,7 @@ export default function OnboardingPage() {
 
               <div className="flex gap-3">
                 <button
-                  onClick={() => setStep(1)}
+                  onClick={() => setStep(2)}
                   className="press flex-1 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 font-semibold py-3.5 px-4 rounded-xl"
                 >
                   {t('onboarding.back')}

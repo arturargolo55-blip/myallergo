@@ -29,6 +29,19 @@ const pt = {
   'settings.darkMode': 'Modo escuro',
   'settings.lightMode': 'Modo claro',
   'settings.language': 'Idioma',
+  'settings.data': 'Dados',
+  'settings.legal': 'Aviso legal e segurança',
+
+  // ── Safety disclaimer (informational tool, not medical advice) ──
+  'disclaimer.title': 'Antes de começar',
+  'disclaimer.intro': 'O MyAllergo é uma ferramenta informativa para ajudar você a acompanhar refeições e possíveis alérgenos. Ele não é um dispositivo médico.',
+  'disclaimer.b1': 'Não garante que um alimento seja seguro para consumo.',
+  'disclaimer.b2': 'Pode cometer erros, inclusive deixar passar ou ler ingredientes de forma incorreta.',
+  'disclaimer.b3': 'Confira sempre os rótulos dos produtos e siga a orientação do seu médico.',
+  'disclaimer.b4': 'Em caso de emergência ou sinais de anafilaxia, procure ajuda médica imediatamente.',
+  'disclaimer.agree': 'Entendi',
+  'disclaimer.close': 'Fechar',
+  'disclaimer.resultLine': 'Apenas informativo — não é orientação médica. Confira sempre o rótulo.',
 
   'stats.meals': 'Refeições',
   'stats.reactions': 'Reações',
@@ -314,6 +327,19 @@ const en: typeof pt = {
   'settings.darkMode': 'Dark mode',
   'settings.lightMode': 'Light mode',
   'settings.language': 'Language',
+  'settings.data': 'Data',
+  'settings.legal': 'Legal & safety',
+
+  // ── Safety disclaimer (informational tool, not medical advice) ──
+  'disclaimer.title': 'Before you start',
+  'disclaimer.intro': 'MyAllergo is an informational tool to help you track meals and possible allergens. It is not a medical device.',
+  'disclaimer.b1': 'It cannot guarantee that a food is safe to eat.',
+  'disclaimer.b2': 'It can make mistakes, including missing or misreading ingredients.',
+  'disclaimer.b3': "Always check product labels and follow your doctor's guidance.",
+  'disclaimer.b4': 'In an emergency or signs of anaphylaxis, seek medical help immediately.',
+  'disclaimer.agree': 'I understand',
+  'disclaimer.close': 'Close',
+  'disclaimer.resultLine': 'Informational only — not medical advice. Always check the label.',
 
   'stats.meals': 'Meals',
   'stats.reactions': 'Reactions',

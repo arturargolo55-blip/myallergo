@@ -262,6 +262,7 @@ export function AnalysisEditor({
         </div>
 
         <p className="text-[11px] text-gray-400 dark:text-gray-500 italic">{t('ai.hiddenNote')}</p>
+        <p className="text-[11px] text-gray-400 dark:text-gray-500 italic">{t('disclaimer.resultLine')}</p>
 
         <div className="flex gap-3 pt-1">
           <button onClick={onClose} className="flex-1 py-3 rounded-xl border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-400 text-sm font-medium hover:bg-gray-50 dark:hover:bg-gray-800">
