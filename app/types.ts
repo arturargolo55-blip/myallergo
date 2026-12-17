@@ -218,6 +218,7 @@ export const STORAGE_KEYS = {
   USAGE: 'allergy-tracker-ai-usage',
   CHAT_USAGE: 'allergy-tracker-ai-chat-usage',
   CHATS: 'allergy-tracker-chats',
+  DISCLAIMER: 'allergy-tracker-disclaimer', // accepted disclaimer {version, acceptedAt}
   LAST_SAVED: 'allergy-tracker-last-saved', // transient: {id, at} to toast/highlight on Home
   PENDING_MEAL_ID: 'allergy-tracker-pending-meal-id', // idempotent id across Analyze retries/reloads
 } as const;
