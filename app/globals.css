@@ -94,9 +94,21 @@ button:active:not(:disabled) {
   animation: indeterminate 1.1s ease-in-out infinite;
 }
 
-/* Determinate analysis progress bar — smooth width easing (honest, phase-driven) */
-.analysis-bar {
-  transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+/* Circular analysis progress ring. The green arc fills smoothly via stroke-dashoffset,
+   and the arc group rotates slowly so the ring reads as "alive" like a loader. Rotation
+   is disabled under reduced motion (the fill still works). */
+.ring-arc {
+  transition: stroke-dashoffset 400ms ease-out;
+}
+@keyframes ring-spin {
+  to { transform: rotate(360deg); }
+}
+.ring-spin {
+  animation: ring-spin 3s linear infinite;
+  transform-origin: 100px 100px; /* SVG viewBox center (0 0 200 200) */
+}
+@media (prefers-reduced-motion: reduce) {
+  .ring-spin { animation: none; }
 }
 
 /* Markdown rendered in chat bubbles — compact, theme-consistent spacing */

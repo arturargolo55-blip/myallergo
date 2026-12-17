@@ -585,6 +585,56 @@ function StepIcon({ state }: { state: StepState }) {
   return <span className="w-6 h-6 rounded-full border-2 border-gray-300 dark:border-gray-600 flex-shrink-0" aria-hidden />;
 }
 
+// Circular progress ring: a static grey track + a green arc that fills clockwise from
+// 12 o'clock via stroke-dashoffset (smoothly animated). The arc is wrapped in a slowly
+// rotating <g> so it reads as "alive"; the centered percentage/seconds don't rotate.
+function ProgressRing({ progress, elapsedSec }: { progress: number; elapsedSec: number }) {
+  const size = 200;
+  const stroke = 12;
+  const center = size / 2;
+  const r = center - stroke / 2;
+  const circumference = 2 * Math.PI * r;
+  const clamped = Math.max(0, Math.min(1, progress));
+  const offset = circumference * (1 - clamped);
+  const pct = Math.round(clamped * 100);
+  return (
+    <div className="relative mx-auto" style={{ width: size, height: size }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden>
+        {/* Track — same muted color as the Home cards' border. */}
+        <circle
+          cx={center}
+          cy={center}
+          r={r}
+          fill="none"
+          strokeWidth={stroke}
+          stroke="currentColor"
+          className="text-gray-100 dark:text-gray-800"
+        />
+        {/* Progress arc — Home green, starts at 12 o'clock, rotates slowly as a group. */}
+        <g className="ring-spin">
+          <circle
+            cx={center}
+            cy={center}
+            r={r}
+            fill="none"
+            strokeWidth={stroke}
+            strokeLinecap="round"
+            stroke="currentColor"
+            transform={`rotate(-90 ${center} ${center})`}
+            strokeDasharray={circumference}
+            strokeDashoffset={offset}
+            className="ring-arc text-green-500"
+          />
+        </g>
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center">
+        <span className="text-4xl font-bold text-gray-900 dark:text-gray-100 tabular-nums">{pct}%</span>
+        <span className="text-xs text-gray-400 dark:text-gray-500 tabular-nums mt-0.5">{elapsedSec}s</span>
+      </div>
+    </div>
+  );
+}
+
 function AnalysisProgress({
   mealName,
   photoPreview,
@@ -645,33 +695,25 @@ function AnalysisProgress({
       </header>
 
       <main className="max-w-lg mx-auto px-4 py-6 space-y-5">
-        {/* Big honest progress bar in a Home-style card */}
-        <div className="bg-white dark:bg-gray-900 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-800 p-5">
-          <div className="flex items-center justify-between mb-2">
-            <p className="text-sm font-semibold text-gray-900 dark:text-gray-100">{currentLabel}</p>
-          </div>
-          <div className="h-7 rounded-lg bg-gray-100 dark:bg-gray-800 overflow-hidden">
-            <div
-              className="analysis-bar h-full rounded-lg bg-green-500"
-              style={{ width: `${Math.round(progress * 100)}%` }}
-            />
-          </div>
-          <div className="mt-2 flex items-center justify-between">
-            <p className="text-xs text-gray-400 dark:text-gray-500 tabular-nums">{elapsedSec}s</p>
-            {slow && <p className="text-xs text-amber-600 dark:text-amber-500">{t('analysis.slow')}</p>}
-          </div>
+        {/* Circular progress ring + current stage, in a Home-style card */}
+        <div className="bg-white dark:bg-gray-900 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-800 p-6 flex flex-col items-center">
+          <ProgressRing progress={progress} elapsedSec={elapsedSec} />
+          <p className="mt-4 text-sm font-semibold text-gray-900 dark:text-gray-100 text-center">{currentLabel}</p>
+          {slow && <p className="mt-1 text-xs text-amber-600 dark:text-amber-500 text-center">{t('analysis.slow')}</p>}
         </div>
 
-        {/* Vertical step list */}
-        <div className="bg-white dark:bg-gray-900 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-800 p-5">
-          <ol className="space-y-4">
+        {/* Compact step checklist below the ring */}
+        <div className="bg-white dark:bg-gray-900 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-800 px-4 py-3">
+          <ol className="space-y-2">
             {STEP_ORDER.map((id) => {
               const state = steps[id];
               return (
-                <li key={id} className="flex items-center gap-3">
-                  <StepIcon state={state} />
+                <li key={id} className="flex items-center gap-2.5">
+                  <span className="scale-90">
+                    <StepIcon state={state} />
+                  </span>
                   <p
-                    className={`text-sm font-medium ${
+                    className={`text-xs font-medium ${
                       state === 'pending'
                         ? 'text-gray-400 dark:text-gray-500'
                         : state === 'failed'
