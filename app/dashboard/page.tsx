@@ -31,6 +31,8 @@ import { appendMessage, clearConversation, deleteConversation, loadConversation 
 import { AnalysisEditor } from '../components/AnalysisEditor';
 import { DisclaimerModal } from '../components/Disclaimer';
 import { acceptDisclaimer, needsDisclaimer } from '../lib/disclaimer';
+import { ImportDataModal } from '../components/ImportDataModal';
+import { downloadBackup } from '../lib/backup';
 
 /** Localized allergen label: canonical IDs via i18n, custom entries as their text. */
 function allergenLabel(id: string, t: TFunction): string {
@@ -1749,6 +1751,7 @@ export default function DashboardPage() {
   const [showThemeMenu, setShowThemeMenu] = useState(false);
   // 'gate' = must accept to continue (first run / new version); 'view' = read-only from settings.
   const [disclaimer, setDisclaimer] = useState<'gate' | 'view' | null>(null);
+  const [showImport, setShowImport] = useState(false);
 
   const [editLog, setEditLog] = useState<MealLog | null>(null);
   const [editMode, setEditMode] = useState<'meal' | 'reaction' | null>(null);
@@ -2128,6 +2131,8 @@ export default function DashboardPage() {
         />
       )}
 
+      {showImport && <ImportDataModal onClose={() => setShowImport(false)} />}
+
       {/* Header */}
       <header className="bg-white/90 dark:bg-gray-900/90 backdrop-blur-xl border-b border-gray-200/70 dark:border-gray-800/70 sticky top-0 z-30">
         <div className="max-w-lg mx-auto px-4 py-3.5 flex items-center justify-between gap-3">
@@ -2198,6 +2203,35 @@ export default function DashboardPage() {
                         )}
                       </button>
                     ))}
+                  </div>
+                </div>
+
+                {/* Data: export / import */}
+                <div className="mt-3 pt-3 border-t border-gray-100 dark:border-gray-800">
+                  <p className="text-xs font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider mb-2">
+                    {t('settings.data')}
+                  </p>
+                  <div className="flex flex-col gap-1">
+                    <button
+                      onClick={() => {
+                        downloadBackup();
+                        setShowThemeMenu(false);
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800"
+                    >
+                      <span>⬇️</span>
+                      <span>{t('settings.exportData')}</span>
+                    </button>
+                    <button
+                      onClick={() => {
+                        setShowImport(true);
+                        setShowThemeMenu(false);
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800"
+                    >
+                      <span>⬆️</span>
+                      <span>{t('settings.importData')}</span>
+                    </button>
                   </div>
                 </div>
 
