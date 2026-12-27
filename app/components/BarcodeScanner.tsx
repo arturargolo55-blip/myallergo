@@ -19,6 +19,9 @@ interface BarcodeDetectorCtor {
 const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e'];
 const NOTHING_DETECTED_AFTER_MS = 20000;
 const POLL_MS = 250;
+const VIDEO_READY_WATCHDOG_MS = 4000;
+
+const DEV = process.env.NODE_ENV !== 'production';
 
 type ScanError = 'insecure' | 'permission' | 'nocamera' | 'generic';
 
@@ -26,6 +29,43 @@ function getDetectorCtor(): BarcodeDetectorCtor | null {
   const ctor = (globalThis as unknown as { BarcodeDetector?: BarcodeDetectorCtor }).BarcodeDetector;
   return ctor ?? null;
 }
+
+// ─── Diagnostics (dev only) ────────────────────────────────────────────────────
+// Surfaces exactly why the camera path did or didn't work, so a non-detecting scan
+// stops being a silent black box. Every failure gets a distinct, named reason.
+interface Diag {
+  secureContext: boolean;
+  hasMediaDevices: boolean;
+  hasBarcodeDetector: boolean;
+  path: 'native' | 'zxing' | 'none' | '—';
+  gumResolved: boolean;
+  streamAttached: boolean;
+  videoW: number;
+  videoH: number;
+  readyState: number; // 0..4; 4 (HAVE_ENOUGH_DATA) is what decoders need
+  paused: boolean;
+  muted: boolean;
+  attempts: number;
+  attemptsPerSec: number;
+  reason: string; // last status / failure reason
+}
+
+const INITIAL_DIAG: Diag = {
+  secureContext: false,
+  hasMediaDevices: false,
+  hasBarcodeDetector: false,
+  path: '—',
+  gumResolved: false,
+  streamAttached: false,
+  videoW: 0,
+  videoH: 0,
+  readyState: 0,
+  paused: true,
+  muted: false,
+  attempts: 0,
+  attemptsPerSec: 0,
+  reason: 'init',
+};
 
 /**
  * Camera barcode scanner. Uses the native BarcodeDetector API when available and falls
@@ -52,7 +92,15 @@ export function BarcodeScanner({
   const zxingRef = useRef<IScannerControls | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const diagTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const doneRef = useRef(false);
+
+  // Diagnostics: a mutable mirror + a throttled state snapshot for the dev panel.
+  const diagRef = useRef<Diag>({ ...INITIAL_DIAG });
+  const attemptsRef = useRef(0);
+  const lastRateAt = useRef({ t: 0, n: 0 });
+  const videoReadyWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [diag, setDiag] = useState<Diag>(INITIAL_DIAG);
 
   const [error, setError] = useState<ScanError | null>(null);
   const [scanning, setScanning] = useState(false);
@@ -60,11 +108,21 @@ export function BarcodeScanner({
   const [manual, setManual] = useState('');
   const [manualError, setManualError] = useState(false);
 
+  // Named, non-silent reason logging. Each distinct failure/status gets its own tag.
+  const logReason = useCallback((reason: string, extra?: unknown) => {
+    diagRef.current.reason = reason;
+    if (DEV) console.warn(`[scan] ${reason}`, extra ?? '');
+  }, []);
+
   const cleanup = useCallback(() => {
     if (pollRef.current) clearInterval(pollRef.current);
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
+    if (diagTimerRef.current) clearInterval(diagTimerRef.current);
+    if (videoReadyWatchdogRef.current) clearTimeout(videoReadyWatchdogRef.current);
     pollRef.current = null;
     timeoutRef.current = null;
+    diagTimerRef.current = null;
+    videoReadyWatchdogRef.current = null;
     try {
       zxingRef.current?.stop();
     } catch {
@@ -88,8 +146,48 @@ export function BarcodeScanner({
   useEffect(() => {
     let cancelled = false;
 
+    // Reset counters for this run (the effect can re-run; see parent-stability note).
+    attemptsRef.current = 0;
+    lastRateAt.current = { t: Date.now(), n: 0 };
+    const hasBarcodeDetector = !!getDetectorCtor();
+    diagRef.current = {
+      ...INITIAL_DIAG,
+      secureContext: typeof window !== 'undefined' && window.isSecureContext,
+      hasMediaDevices: !!navigator.mediaDevices?.getUserMedia,
+      hasBarcodeDetector,
+      reason: 'starting',
+    };
+
+    // Throttled sampler: mirrors live video state + computes a real attempts/sec rate.
+    diagTimerRef.current = setInterval(() => {
+      const v = videoRef.current;
+      const now = Date.now();
+      const dt = (now - lastRateAt.current.t) / 1000 || 1;
+      const rate = (attemptsRef.current - lastRateAt.current.n) / dt;
+      lastRateAt.current = { t: now, n: attemptsRef.current };
+      diagRef.current = {
+        ...diagRef.current,
+        gumResolved: !!streamRef.current,
+        streamAttached: !!(v && v.srcObject),
+        videoW: v?.videoWidth ?? 0,
+        videoH: v?.videoHeight ?? 0,
+        readyState: v?.readyState ?? 0,
+        paused: v?.paused ?? true,
+        muted: v?.muted ?? false,
+        attempts: attemptsRef.current,
+        attemptsPerSec: Math.round(rate * 10) / 10,
+      };
+      setDiag(diagRef.current);
+    }, 500);
+
     async function start() {
-      if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      if (!window.isSecureContext) {
+        logReason('insecure-context');
+        setError('insecure');
+        return;
+      }
+      if (!navigator.mediaDevices?.getUserMedia) {
+        logReason('no-mediaDevices');
         setError('insecure');
         return;
       }
@@ -103,9 +201,20 @@ export function BarcodeScanner({
       } catch (err) {
         if (cancelled) return;
         const name = err instanceof DOMException ? err.name : '';
-        if (name === 'NotAllowedError' || name === 'SecurityError') setError('permission');
-        else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') setError('nocamera');
-        else setError('generic');
+        // Distinct, named reasons — no more swallowing everything into "generic".
+        if (name === 'NotAllowedError' || name === 'SecurityError') {
+          logReason('permission-denied', name);
+          setError('permission');
+        } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'OverconstrainedError') {
+          logReason('no-camera', name);
+          setError('nocamera');
+        } else if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError') {
+          logReason('camera-in-use', name); // device busy / held by another app
+          setError('generic');
+        } else {
+          logReason('getusermedia-failed-other', name || err);
+          setError('generic');
+        }
         return;
       }
       if (cancelled) {
@@ -115,23 +224,43 @@ export function BarcodeScanner({
 
       streamRef.current = stream;
       const video = videoRef.current;
-      if (!video) return;
+      if (!video) {
+        logReason('video-ref-missing');
+        return;
+      }
+      // Safari/iOS require these as *properties*, not just JSX attributes.
       video.srcObject = stream;
       try {
         await video.play();
-      } catch {
-        /* autoplay can reject silently; the stream still renders */
+        logReason('playing');
+      } catch (err) {
+        logReason('play-rejected', err instanceof Error ? err.name : err);
       }
       setScanning(true);
 
+      // Watchdog: if the video never reaches HAVE_ENOUGH_DATA, decoders only see blank frames.
+      videoReadyWatchdogRef.current = setTimeout(() => {
+        const v = videoRef.current;
+        if (!cancelled && !doneRef.current && (v?.readyState ?? 0) < 4) {
+          logReason('video-not-ready', { readyState: v?.readyState, w: v?.videoWidth, h: v?.videoHeight, paused: v?.paused, muted: v?.muted });
+        }
+      }, VIDEO_READY_WATCHDOG_MS);
+
       // "Nothing detected after N seconds" — surfaced without killing the camera.
-      timeoutRef.current = setTimeout(() => !cancelled && setTimedOut(true), NOTHING_DETECTED_AFTER_MS);
+      timeoutRef.current = setTimeout(() => {
+        if (cancelled) return;
+        setTimedOut(true);
+        if (attemptsRef.current > 0) logReason('detector-running-no-result', { attempts: attemptsRef.current });
+      }, NOTHING_DETECTED_AFTER_MS);
 
       const DetectorCtor = getDetectorCtor();
       if (DetectorCtor) {
+        diagRef.current.path = 'native';
+        logReason('path-native');
         const detector = new DetectorCtor({ formats: FORMATS });
         pollRef.current = setInterval(async () => {
           if (doneRef.current || !videoRef.current) return;
+          attemptsRef.current += 1;
           try {
             const results = await detector.detect(videoRef.current);
             const hit = results.find((r) => r.rawValue);
@@ -150,6 +279,8 @@ export function BarcodeScanner({
           import('@zxing/library'),
         ]);
         if (cancelled || doneRef.current) return;
+        diagRef.current.path = 'zxing';
+        logReason('path-zxing');
         const hints = new Map();
         hints.set(DecodeHintType.POSSIBLE_FORMATS, [
           BarcodeFormat.EAN_13,
@@ -159,9 +290,13 @@ export function BarcodeScanner({
         ]);
         const reader = new BrowserMultiFormatReader(hints);
         zxingRef.current = await reader.decodeFromStream(stream, videoRef.current ?? undefined, (result) => {
+          // zxing fires per decode attempt (result on success, NotFoundException otherwise).
+          attemptsRef.current += 1;
           if (result) finish(result.getText().replace(/\D/g, ''));
         });
-      } catch {
+      } catch (err) {
+        diagRef.current.path = 'none';
+        logReason('detector-unavailable', err instanceof Error ? err.message : err);
         if (!cancelled) setError('generic');
       }
     }
@@ -171,7 +306,7 @@ export function BarcodeScanner({
       cancelled = true;
       cleanup();
     };
-  }, [cleanup, finish]);
+  }, [cleanup, finish, logReason]);
 
   const submitManual = () => {
     const code = manual.replace(/\D/g, '');
@@ -202,6 +337,17 @@ export function BarcodeScanner({
           ×
         </button>
       </div>
+
+      {/* Dev-only diagnostics overlay: makes a non-detecting scan non-silent. */}
+      {DEV && (
+        <div className="absolute top-14 left-2 right-2 z-10 mx-auto max-w-sm rounded-lg bg-black/75 text-[11px] leading-tight text-green-200 font-mono px-3 py-2 pointer-events-none">
+          <div>secure={String(diag.secureContext)} mediaDevices={String(diag.hasMediaDevices)} BarcodeDetector={String(diag.hasBarcodeDetector)}</div>
+          <div>path={diag.path} gumResolved={String(diag.gumResolved)} streamAttached={String(diag.streamAttached)}</div>
+          <div>video={diag.videoW}×{diag.videoH} readyState={diag.readyState} paused={String(diag.paused)} muted={String(diag.muted)}</div>
+          <div>attempts={diag.attempts} (~{diag.attemptsPerSec}/s)</div>
+          <div className="text-amber-300">reason={diag.reason}</div>
+        </div>
+      )}
 
       {/* Camera viewport (hidden when a hard error prevents the camera) */}
       <div className="relative flex-1 flex items-center justify-center overflow-hidden">
