@@ -68,8 +68,35 @@ export interface AllergenMatch {
   strength: 'match' | 'possible';
 }
 
-export type AnalysisSourceType = 'label' | 'plate' | 'text';
+export type AnalysisSourceType = 'label' | 'plate' | 'text' | 'barcode';
 export type RiskLevel = 'none_detected' | 'possible' | 'detected';
+
+/** Nutrition facts per 100 g / 100 ml, as read from a packaged product (Open Food Facts). */
+export interface Nutriments {
+  energyKcal_100g?: number;
+  protein_100g?: number;
+  carbs_100g?: number;
+  fat_100g?: number;
+  sugars_100g?: number;
+  saturatedFat_100g?: number;
+  salt_100g?: number;
+  fiber_100g?: number;
+}
+
+/** Packaged-product facts attached to a barcode-scanned meal (reused across re-scales). */
+export interface BarcodeProductInfo {
+  barcode: string;
+  name?: string;
+  brand?: string;
+  quantity?: string;
+  imageUrl?: string;
+  /** Per-100 g nutriments kept so the user can re-scale the serving later. */
+  nutrimentsPer100g?: Nutriments;
+  /** Serving the shown nutrition refers to (grams). Defaults to 100; user-adjustable. */
+  servingGrams: number;
+  /** True when the product exists but has no usable ingredient data. */
+  dataIncomplete?: boolean;
+}
 
 /** A low/estimate/high calorie band. `estimate` is the point value shown by default. */
 export interface CalorieRange {
@@ -133,6 +160,12 @@ export interface MealAnalysis {
   /** Code-generated allergen warnings cross-checked against the user's allergy IDs. */
   detectedAllergens: AllergenMatch[];
   riskLevel: RiskLevel;
+  /** Why the risk is what it is, when not obvious. `ingredients_not_read`: no tags & no ingredient text. */
+  riskReason?: 'ingredients_not_read';
+  /** `tag_text_union`: the OFF allergen tags and the ingredient-text cross-check disagreed; we took the union. */
+  allergenNote?: 'tag_text_union';
+  /** Packaged-product facts (barcode source only). */
+  barcodeProduct?: BarcodeProductInfo;
   /** True when the user corrected ingredients/allergens/macros before saving. */
   userEdited: boolean;
   analyzedAt: string;
@@ -221,4 +254,6 @@ export const STORAGE_KEYS = {
   DISCLAIMER: 'allergy-tracker-disclaimer', // accepted disclaimer {version, acceptedAt}
   LAST_SAVED: 'allergy-tracker-last-saved', // transient: {id, at} to toast/highlight on Home
   PENDING_MEAL_ID: 'allergy-tracker-pending-meal-id', // idempotent id across Analyze retries/reloads
+  REGION: 'allergy-tracker-region', // regional mandatory-allergen list (EU/US/BR/…)
+  BARCODE_CACHE: 'allergy-tracker-barcode-cache', // {[barcode]: {product, ts}} — repeat scans cost nothing
 } as const;
