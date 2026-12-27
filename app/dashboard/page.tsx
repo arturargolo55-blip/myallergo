@@ -26,6 +26,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { analyzePatterns, analyzeReactionLog, askAI, buildUserContext, ChatMessage, reanalyzeMeal } from '../lib/ai';
 import { ALLERGENS, CUSTOM_PREFIX, migrateAllergies, needsMigration } from '../lib/allergens';
+import { REGIONS, getRegion, inferRegionFromLocale, type RegionId } from '../lib/regions';
 import { formatAmount, shouldShowClarifyingQuestion } from '../lib/analysis';
 import { appendMessage, clearConversation, deleteConversation, loadConversation } from '../lib/chatStore';
 import { AnalysisEditor } from '../components/AnalysisEditor';
@@ -1752,6 +1753,7 @@ export default function DashboardPage() {
   // 'gate' = must accept to continue (first run / new version); 'view' = read-only from settings.
   const [disclaimer, setDisclaimer] = useState<'gate' | 'view' | null>(null);
   const [showImport, setShowImport] = useState(false);
+  const [region, setRegionState] = useState<RegionId>('EU');
 
   const [editLog, setEditLog] = useState<MealLog | null>(null);
   const [editMode, setEditMode] = useState<'meal' | 'reaction' | null>(null);
@@ -1782,6 +1784,10 @@ export default function DashboardPage() {
       localStorage.setItem(STORAGE_KEYS.PROFILE, JSON.stringify(loaded));
     }
     setProfile(loaded);
+
+    // Region for mandatory-allergen labeling: saved choice, else inferred from locale.
+    const savedRegion = localStorage.getItem(STORAGE_KEYS.REGION);
+    setRegionState(getRegion(savedRegion ?? inferRegionFromLocale(navigator.language)).id);
 
     // Returning users who never accepted the disclaimer (or accepted an older version)
     // must accept it before continuing. New users accept it during onboarding.
@@ -2201,6 +2207,32 @@ export default function DashboardPage() {
                         {language === lang && (
                           <span className="text-green-600 dark:text-green-400 text-xs font-bold">✓</span>
                         )}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Region: which allergens are mandatory on labels here */}
+                <div className="mt-3 pt-3 border-t border-gray-100 dark:border-gray-800">
+                  <p className="text-xs font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider mb-2">
+                    {t('settings.region')}
+                  </p>
+                  <div className="flex flex-col gap-1 max-h-44 overflow-y-auto">
+                    {REGIONS.map((r) => (
+                      <button
+                        key={r.id}
+                        onClick={() => {
+                          setRegionState(r.id);
+                          localStorage.setItem(STORAGE_KEYS.REGION, r.id);
+                        }}
+                        className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-colors ${
+                          region === r.id
+                            ? 'bg-green-50 dark:bg-green-950 text-green-700 dark:text-green-300'
+                            : 'hover:bg-gray-50 dark:hover:bg-gray-800 text-gray-700 dark:text-gray-300'
+                        }`}
+                      >
+                        <span>{r.emoji} {t('region.' + r.id)}</span>
+                        {region === r.id && <span className="text-green-600 dark:text-green-400 text-xs font-bold">✓</span>}
                       </button>
                     ))}
                   </div>

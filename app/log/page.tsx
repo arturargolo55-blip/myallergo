@@ -25,6 +25,11 @@ import {
 } from '../lib/allergens';
 import { compressImage } from '../lib/image';
 import { computeProgress } from '../lib/analysis';
+import { BarcodeScanner } from '../components/BarcodeScanner';
+import { BarcodeReview } from '../components/BarcodeReview';
+import { lookupProduct, type BarcodeLookupError } from '../lib/barcode';
+import { buildBarcodeAnalysis, type OffProduct } from '../lib/openFoodFacts';
+import { getRegion, inferRegionFromLocale, type RegionId } from '../lib/regions';
 
 const MAX_IMAGE_SIZE_MB = 12; // generous: we downscale/compress client-side before upload
 const ANALYSIS_TIMEOUT_MS = 30000;
@@ -74,6 +79,13 @@ export default function LogPage() {
   const [steps, setSteps] = useState<Record<StepId, StepState>>(freshSteps);
   const [elapsedSec, setElapsedSec] = useState(0);
 
+  // Barcode scanning flow (no AI call). region drives label-coverage warnings.
+  const [region, setRegion] = useState<RegionId>('EU');
+  const [showScanner, setShowScanner] = useState(false);
+  const [barcodeLoading, setBarcodeLoading] = useState(false);
+  const [barcodeError, setBarcodeError] = useState<BarcodeLookupError | null>(null);
+  const [scanned, setScanned] = useState<{ product: OffProduct; analysis: MealAnalysis } | null>(null);
+
   // Compression cache + analysis control (refs so they survive re-renders).
   const compressedRef = useRef<string | null>(null); // compressed JPEG dataURL for the current file
   const abortRef = useRef<AbortController | null>(null);
@@ -96,6 +108,8 @@ export default function LogPage() {
     }
     setProfile(loaded);
     setMealTime(getCurrentTime());
+    const savedRegion = localStorage.getItem(STORAGE_KEYS.REGION);
+    setRegion(getRegion(savedRegion ?? inferRegionFromLocale(navigator.language)).id);
   }, [router]);
 
   const handlePhotoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -317,6 +331,33 @@ export default function LogPage() {
     persistAndGo(buildLog(getMealId(), photoData));
   };
 
+  // ─── Barcode flow (no AI call) ──────────────────────────────────────────────
+  // A detected/typed barcode is looked up on Open Food Facts (cache first); the
+  // allergen verdict + nutrition are computed in code — never via the model.
+  const onBarcodeDetected = async (barcode: string) => {
+    setShowScanner(false);
+    setBarcodeError(null);
+    setBarcodeLoading(true);
+    const res = await lookupProduct(barcode);
+    setBarcodeLoading(false);
+    if (!res.product) {
+      setBarcodeError(res.error ?? 'other');
+      return;
+    }
+    const analysis = buildBarcodeAnalysis(res.product, profile?.allergies ?? [], { lang: language });
+    setScanned({ product: res.product, analysis });
+  };
+
+  const saveScanned = (analysis: MealAnalysis) => {
+    if (saving) return;
+    setSaving(true);
+    const product = scanned?.product;
+    const name = mealName.trim() || product?.name || product?.brand || t('scan.result.unnamed');
+    const log: MealLog = { ...buildLog(getMealId(), undefined), mealName: name, analysis, analysisStatus: 'done' };
+    localStorage.setItem(STORAGE_KEYS.LAST_SAVED, JSON.stringify({ id: log.id, at: Date.now() }));
+    persistAndGo(log);
+  };
+
   // Warn on tab close / browser back while analyzing; cancel on back.
   useEffect(() => {
     if (phase !== 'analyzing') return;
@@ -336,6 +377,26 @@ export default function LogPage() {
   }, [phase]);
 
   if (!profile) return null;
+
+  // Barcode result/review screen (no AI) — replaces the form while a scan is open.
+  if (scanned) {
+    return (
+      <BarcodeReview
+        product={scanned.product}
+        analysis={scanned.analysis}
+        allergies={profile.allergies ?? []}
+        region={region}
+        t={t}
+        saving={saving}
+        onSave={saveScanned}
+        onRescan={() => {
+          setScanned(null);
+          setShowScanner(true);
+        }}
+        onCancel={() => setScanned(null)}
+      />
+    );
+  }
 
   const overLimit = analysesRemaining() <= 0;
 
@@ -360,6 +421,65 @@ export default function LogPage() {
 
   return (
     <div className="min-h-screen app-bg">
+      {/* Camera scanner overlay */}
+      {showScanner && (
+        <BarcodeScanner
+          t={t}
+          onDetected={onBarcodeDetected}
+          onClose={() => setShowScanner(false)}
+          onUsePhoto={() => {
+            setShowScanner(false);
+            fileInputRef.current?.click();
+          }}
+          onUseText={() => setShowScanner(false)}
+        />
+      )}
+
+      {/* Barcode lookup spinner */}
+      {barcodeLoading && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center">
+          <div className="bg-white dark:bg-gray-900 rounded-2xl px-8 py-6 flex flex-col items-center gap-3">
+            <span className="w-8 h-8 rounded-full border-2 border-green-500 border-t-transparent motion-safe:animate-spin" aria-hidden />
+            <p className="text-sm font-medium text-gray-700 dark:text-gray-300">{t('scan.lookingUp')}</p>
+          </div>
+        </div>
+      )}
+
+      {/* Barcode lookup error */}
+      {barcodeError && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center px-6" onClick={() => setBarcodeError(null)}>
+          <div className="bg-white dark:bg-gray-900 rounded-2xl p-6 max-w-sm w-full space-y-4" onClick={(e) => e.stopPropagation()}>
+            <p className="text-sm text-gray-700 dark:text-gray-300">{t('scan.lookupError.' + barcodeError)}</p>
+            <div className="flex flex-col gap-2">
+              <button
+                onClick={() => {
+                  setBarcodeError(null);
+                  setShowScanner(true);
+                }}
+                className="cta-green press w-full text-white font-semibold py-3 rounded-xl text-sm"
+              >
+                🔄 {t('scan.rescan')}
+              </button>
+              <button
+                onClick={() => {
+                  setBarcodeError(null);
+                  fileInputRef.current?.click();
+                }}
+                className="press w-full py-3 rounded-xl border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 text-sm font-medium hover:bg-gray-50 dark:hover:bg-gray-800"
+              >
+                📷 {t('scan.usePhoto')}
+              </button>
+              <button
+                onClick={() => setBarcodeError(null)}
+                className="press w-full py-2 text-sm text-gray-500 dark:text-gray-400"
+              >
+                {t('scan.close')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Header */}
       <header className="bg-white/90 dark:bg-gray-900/90 backdrop-blur-xl border-b border-gray-200/70 dark:border-gray-800/70 sticky top-0 z-10">
         <div className="max-w-lg mx-auto px-4 py-3.5 flex items-center gap-3">
@@ -374,6 +494,23 @@ export default function LogPage() {
       </header>
 
       <main className="max-w-lg mx-auto px-4 py-6 space-y-5 pb-28">
+        {/* Scan barcode — packaged products (no AI call). Sits next to photo & text input. */}
+        {!hasReaction && (
+          <button
+            onClick={() => {
+              setBarcodeError(null);
+              setShowScanner(true);
+            }}
+            className="press w-full flex items-center gap-3 bg-white dark:bg-gray-900 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-800 p-4 text-left hover:border-green-300 dark:hover:border-green-700 animate-fade-slide-up"
+          >
+            <span className="icon-tile w-11 h-11 bg-green-50 dark:bg-green-950 text-2xl flex-shrink-0 shadow-none">🔎</span>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-gray-900 dark:text-gray-100">{t('scan.cta')}</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400">{t('scan.ctaSubtitle')}</p>
+            </div>
+          </button>
+        )}
+
         {/* Tipo e horário */}
         <div className="bg-white dark:bg-gray-900 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-800 p-5 animate-fade-slide-up" style={{ animationDelay: '0s' }}>
           <p className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">{t('log.mealType')}</p>
