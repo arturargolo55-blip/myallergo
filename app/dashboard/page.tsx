@@ -29,6 +29,7 @@ import { ALLERGENS, CUSTOM_PREFIX, migrateAllergies, needsMigration } from '../l
 import { REGIONS, getRegion, inferRegionFromLocale, type RegionId } from '../lib/regions';
 import { getScanStats, totalScans, type ScanStats } from '../lib/scanStats';
 import { productStore } from '../lib/productStore';
+import { useAuth } from '../components/AuthProvider';
 import { formatAmount, shouldShowClarifyingQuestion } from '../lib/analysis';
 import { appendMessage, clearConversation, deleteConversation, loadConversation } from '../lib/chatStore';
 import { AnalysisEditor } from '../components/AnalysisEditor';
@@ -1744,6 +1745,7 @@ export default function DashboardPage() {
   const router = useRouter();
   const { theme, toggle } = useTheme();
   const { language, setLanguage, t } = useLanguage();
+  const { email: authEmail, signOut } = useAuth();
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [logs, setLogs] = useState<MealLog[]>([]);
@@ -2166,8 +2168,41 @@ export default function DashboardPage() {
 
             {showThemeMenu && (
               <div className="absolute left-0 top-full mt-2 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-2xl shadow-xl p-4 w-52 z-30 animate-scale-in">
+                {/* Account: show the signed-in email + sign out, or a sign-in link.
+                    Sign-out is Supabase-only and keeps local data intact. */}
+                <p className="text-xs font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider mb-2">
+                  {t('settings.account')}
+                </p>
+                {authEmail ? (
+                  <div className="mb-3">
+                    <p className="text-xs text-gray-500 dark:text-gray-400">{t('settings.signedInAs')}</p>
+                    <p className="text-sm font-medium text-gray-800 dark:text-gray-200 truncate mb-2">{authEmail}</p>
+                    <button
+                      onClick={async () => {
+                        await signOut();
+                        setShowThemeMenu(false);
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/60"
+                    >
+                      <span>🚪</span>
+                      <span>{t('settings.signOut')}</span>
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => {
+                      setShowThemeMenu(false);
+                      router.push('/login');
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 mb-3 rounded-xl text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800"
+                  >
+                    <span>✉️</span>
+                    <span>{t('settings.signIn')}</span>
+                  </button>
+                )}
+
                 {/* Appearance section */}
-                <p className="text-xs font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider mb-3">
+                <p className="text-xs font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider mb-3 pt-3 border-t border-gray-100 dark:border-gray-800">
                   {t('settings.appearance')}
                 </p>
                 <button
