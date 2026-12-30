@@ -2179,8 +2179,11 @@ export default function DashboardPage() {
                     <p className="text-sm font-medium text-gray-800 dark:text-gray-200 truncate mb-2">{authEmail}</p>
                     <button
                       onClick={async () => {
-                        await signOut();
                         setShowThemeMenu(false);
+                        await signOut();
+                        // App now requires sign-in — go straight to /login. Local data is
+                        // left intact (migration into the account comes next).
+                        router.replace('/login');
                       }}
                       className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/60"
                     >
