@@ -5,8 +5,12 @@ import {
   normalizeOffProduct,
   nutritionForServing,
   buildBarcodeAnalysis,
+  buildStoredProductAnalysis,
+  storedProductFromAnalysis,
   type OffProduct,
 } from './openFoodFacts.ts';
+import type { StoredProduct } from './productStore.ts';
+import type { MealAnalysis } from '../types.ts';
 
 function product(partial: Partial<OffProduct>): OffProduct {
   return {
@@ -108,6 +112,74 @@ test('nutritionForServing scales per-100g to the serving', () => {
   );
   assert.equal(r.calories, 250);
   assert.deepEqual(r.macros, { protein_g: 5, carbs_g: 30, fat_g: 12.5 });
+});
+
+// ─── Stored (user_photo) products ──────────────────────────────────────────────
+function stored(partial: Partial<StoredProduct>): StoredProduct {
+  return {
+    barcode: '999',
+    ingredientsText: {},
+    allergenIds: [],
+    source: 'user_photo',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    language: 'pt',
+    ...partial,
+  };
+}
+
+test('buildStoredProductAnalysis: saved allergen + text, marked user_photo', () => {
+  const a = buildStoredProductAnalysis(
+    stored({ allergenIds: ['milk'], ingredientsText: { pt: 'açúcar, leite em pó' } }),
+    ['milk', 'soy']
+  );
+  assert.equal(a.sourceType, 'barcode');
+  assert.equal(a.barcodeProduct?.source, 'user_photo');
+  assert.equal(a.riskLevel, 'detected');
+  assert.ok(a.detectedAllergens.some((m) => m.allergenId === 'milk'));
+});
+
+test('buildStoredProductAnalysis: respects the user’s CURRENT allergy list', () => {
+  // Saved product says milk, but the current user isn’t allergic to milk → not flagged.
+  const a = buildStoredProductAnalysis(stored({ allergenIds: ['milk'] }), ['peanut']);
+  assert.deepEqual(a.detectedAllergens, []);
+});
+
+test('buildStoredProductAnalysis: no text & no saved allergens → possible / ingredients_not_read', () => {
+  const a = buildStoredProductAnalysis(stored({}), ['milk']);
+  assert.equal(a.riskLevel, 'possible');
+  assert.equal(a.riskReason, 'ingredients_not_read');
+});
+
+test('storedProductFromAnalysis: extracts text, allergens, keeps only label nutrition', () => {
+  const base: MealAnalysis = {
+    sourceType: 'label',
+    ingredients: [
+      { name: 'wheat flour', confidence: 'label' },
+      { name: 'milk', confidence: 'label' },
+    ],
+    calories: 450,
+    macros: { protein_g: 8, carbs_g: 60, fat_g: 20 },
+    macrosAreEstimate: false, // label facts → kept
+    detectedAllergens: [
+      { allergenId: 'gluten', matchedTerm: 'wheat', ingredient: 'wheat flour', strength: 'match' },
+      { allergenId: 'milk', matchedTerm: 'milk', ingredient: 'milk', strength: 'match' },
+    ],
+    riskLevel: 'detected',
+    userEdited: false,
+    analyzedAt: '2026-01-01T00:00:00.000Z',
+  };
+  const p = storedProductFromAnalysis(base, { barcode: '123', name: 'Cookies', language: 'en', country: 'BR' });
+  assert.equal(p.barcode, '123');
+  assert.equal(p.name, 'Cookies');
+  assert.equal(p.source, 'user_photo');
+  assert.equal(p.country, 'BR');
+  assert.equal(p.ingredientsText.en, 'wheat flour, milk');
+  assert.deepEqual(p.allergenIds.sort(), ['gluten', 'milk']);
+  assert.equal(p.nutritionPer100g?.energyKcal_100g, 450);
+
+  // Estimated (plate) nutrition is NOT stored as per-100g facts.
+  const est = storedProductFromAnalysis({ ...base, macrosAreEstimate: true }, { barcode: '123', language: 'en' });
+  assert.equal(est.nutritionPer100g, undefined);
 });
 
 test('normalizeOffProduct: pulls multi-language text, brand, nutriments', () => {

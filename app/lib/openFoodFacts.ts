@@ -9,6 +9,7 @@
  *
  * Pure + isomorphic: no network, no DOM. The HTTP call lives in the API route.
  */
+import type { StoredProduct } from './productStore';
 import {
   crossCheckAllergens,
   computeRiskLevel,
@@ -292,6 +293,109 @@ export function buildBarcodeAnalysis(
       nutrimentsPer100g: Object.keys(product.nutriments).length ? product.nutriments : undefined,
       servingGrams,
       dataIncomplete: !hasTags && !hasText,
+      source: 'off',
     },
+  };
+}
+
+/**
+ * Build a stored {@link MealAnalysis} from a product I captured by photographing the
+ * label (source "user_photo"). The allergen verdict is the UNION of (1) the allergen IDs
+ * saved with the product and (2) a fresh ingredient-text cross-check against the user's
+ * CURRENT allergy list (so a changed allergy list is respected). Risk is "possible" with
+ * reason "ingredients_not_read" when there is no ingredient text and no saved allergens.
+ */
+export function buildStoredProductAnalysis(
+  stored: StoredProduct,
+  userAllergenIds: string[],
+  opts: { servingGrams?: number; lang?: string } = {}
+): MealAnalysis {
+  const servingGrams = opts.servingGrams ?? DEFAULT_SERVING_G;
+  const userSet = new Set(userAllergenIds);
+
+  // (1) Allergen IDs saved with the product, filtered to the user's own list.
+  const savedMatches: AllergenMatch[] = stored.allergenIds
+    .filter((id) => userSet.has(id))
+    .map((id) => ({ allergenId: id, matchedTerm: id, ingredient: 'your photo', strength: 'match' }));
+
+  // (2) Fresh text cross-check in every language the saved product has.
+  const texts = Object.values(stored.ingredientsText);
+  const textMatches = crossCheckAllergens(texts, userAllergenIds);
+
+  const detectedAllergens = dedupeByAllergen([...savedMatches, ...textMatches]);
+
+  const hasText = texts.length > 0;
+  const hasAllergens = stored.allergenIds.length > 0;
+  const savedIds = new Set(savedMatches.map((m) => m.allergenId));
+  const textIds = new Set(textMatches.map((m) => m.allergenId));
+  const disagree =
+    hasText && hasAllergens && [...savedIds, ...textIds].some((id) => savedIds.has(id) !== textIds.has(id));
+
+  let riskLevel = computeRiskLevel(detectedAllergens);
+  let riskReason: MealAnalysis['riskReason'];
+  if (!hasText && !hasAllergens) {
+    riskLevel = 'possible';
+    riskReason = 'ingredients_not_read';
+  }
+
+  const displayText = stored.ingredientsText[opts.lang ?? ''] ?? Object.values(stored.ingredientsText)[0];
+  const { calories, macros } = nutritionForServing(stored.nutritionPer100g, servingGrams);
+
+  return {
+    sourceType: 'barcode',
+    ingredients: displayIngredients(displayText),
+    calories,
+    macros,
+    macrosAreEstimate: false,
+    traces: [],
+    detectedAllergens,
+    riskLevel,
+    riskReason,
+    allergenNote: disagree ? 'tag_text_union' : undefined,
+    userEdited: false,
+    analyzedAt: new Date().toISOString(),
+    barcodeProduct: {
+      barcode: stored.barcode,
+      name: stored.name,
+      brand: stored.brand,
+      nutrimentsPer100g: stored.nutritionPer100g,
+      servingGrams,
+      dataIncomplete: !hasText && !hasAllergens,
+      source: 'user_photo',
+    },
+  };
+}
+
+/**
+ * Extract a {@link StoredProduct} from a successful photo analysis, so the next scan of
+ * this barcode is served instantly from the local store (no AI, no network).
+ */
+export function storedProductFromAnalysis(
+  analysis: MealAnalysis,
+  params: { barcode: string; name?: string; language: string; country?: string }
+): StoredProduct {
+  const ingredientText = (analysis.ingredients ?? []).map((i) => i.name).join(', ');
+  const allergenIds = [...new Set((analysis.detectedAllergens ?? []).map((m) => m.allergenId))];
+  // Label nutrition (macrosAreEstimate === false) is the only kind honest enough to keep.
+  const nutritionPer100g =
+    !analysis.macrosAreEstimate && (analysis.calories != null || analysis.macros)
+      ? {
+          energyKcal_100g: analysis.calories ?? undefined,
+          protein_100g: analysis.macros?.protein_g,
+          carbs_100g: analysis.macros?.carbs_g,
+          fat_100g: analysis.macros?.fat_g,
+        }
+      : undefined;
+
+  return {
+    barcode: params.barcode,
+    name: params.name?.trim() || undefined,
+    ingredientsText: ingredientText ? { [params.language]: ingredientText } : {},
+    allergenIds,
+    nutritionPer100g,
+    source: 'user_photo',
+    createdAt: new Date().toISOString(),
+    language: params.language,
+    country: params.country,
   };
 }

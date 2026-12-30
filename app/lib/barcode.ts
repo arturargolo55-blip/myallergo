@@ -5,8 +5,11 @@
  * so a repeat scan costs nothing. On a miss it calls the server route /api/product/:barcode
  * (the only place that talks to Open Food Facts). No AI call is ever made on this path.
  */
-import { STORAGE_KEYS } from '../types';
+import { STORAGE_KEYS, type MealAnalysis } from '../types';
 import type { OffProduct } from './openFoodFacts';
+import { buildBarcodeAnalysis, buildStoredProductAnalysis } from './openFoodFacts';
+import { productStore } from './productStore';
+import { recordScanOutcome } from './scanStats';
 
 export type BarcodeLookupError = 'bad_barcode' | 'not_found' | 'timeout' | 'network' | 'other';
 
@@ -101,4 +104,57 @@ export async function lookupProduct(barcode: string): Promise<BarcodeLookupResul
     default:
       return { error: 'other' };
   }
+}
+
+// ─── Full scan resolution (store → OFF → photo fallback) ────────────────────────
+/**
+ * Resolve a scanned barcode into something the UI can render, recording coverage stats:
+ *  1. `local` — served instantly from my photographed-product store (no network, no AI).
+ *  2. `off`   — served from Open Food Facts (cache or network) with usable data.
+ *  3. `needs_photo` — not found, or found with no ingredient data → photograph the label.
+ *  4. `error` — a transient failure (bad barcode / timeout / network) the UI can retry.
+ *
+ * Never presents a missing product as "no allergens": a no-data product routes to the
+ * photo fallback (and the built analysis is risk "possible", never "none_detected").
+ */
+export type ScanResolution =
+  | { kind: 'local'; analysis: MealAnalysis }
+  | { kind: 'off'; analysis: MealAnalysis }
+  | { kind: 'needs_photo'; barcode: string; reason: 'not_found' | 'no_data' }
+  | { kind: 'error'; error: BarcodeLookupError };
+
+export async function resolveScan(
+  barcode: string,
+  allergies: string[],
+  language: string
+): Promise<ScanResolution> {
+  const code = barcode.trim();
+  if (!/^\d{8,14}$/.test(code)) return { kind: 'error', error: 'bad_barcode' };
+
+  // 1) My own photographed-product store — instant, no network, no AI.
+  const stored = await productStore.get(code);
+  if (stored) {
+    recordScanOutcome('local');
+    return { kind: 'local', analysis: buildStoredProductAnalysis(stored, allergies, { lang: language }) };
+  }
+
+  // 2) Open Food Facts (cache then network).
+  const res = await lookupProduct(code);
+  if (res.product) {
+    const analysis = buildBarcodeAnalysis(res.product, allergies, { lang: language });
+    // Found but with no usable ingredient data → coverage miss → photograph the label.
+    if (analysis.barcodeProduct?.dataIncomplete) {
+      recordScanOutcome('failed');
+      return { kind: 'needs_photo', barcode: code, reason: 'no_data' };
+    }
+    recordScanOutcome('off');
+    return { kind: 'off', analysis };
+  }
+
+  // 3) Not found → coverage miss → photo fallback. Transient errors bubble up to retry.
+  if (res.error === 'not_found') {
+    recordScanOutcome('failed');
+    return { kind: 'needs_photo', barcode: code, reason: 'not_found' };
+  }
+  return { kind: 'error', error: res.error ?? 'other' };
 }

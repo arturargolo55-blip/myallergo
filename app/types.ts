@@ -96,6 +96,8 @@ export interface BarcodeProductInfo {
   servingGrams: number;
   /** True when the product exists but has no usable ingredient data. */
   dataIncomplete?: boolean;
+  /** Where the product data came from: Open Food Facts, or a previous photo of mine. */
+  source?: 'off' | 'user_photo';
 }
 
 /** A low/estimate/high calorie band. `estimate` is the point value shown by default. */
@@ -256,4 +258,6 @@ export const STORAGE_KEYS = {
   PENDING_MEAL_ID: 'allergy-tracker-pending-meal-id', // idempotent id across Analyze retries/reloads
   REGION: 'allergy-tracker-region', // regional mandatory-allergen list (EU/US/BR/…)
   BARCODE_CACHE: 'allergy-tracker-barcode-cache', // {[barcode]: {product, ts}} — repeat scans cost nothing
+  PRODUCT_STORE: 'allergy-tracker-product-store', // {[barcode]: StoredProduct} — products I captured by photo
+  SCAN_STATS: 'allergy-tracker-scan-stats', // {off, local, failed} coverage counters
 } as const;
