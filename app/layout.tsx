@@ -3,6 +3,7 @@ import { Geist } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "./components/ThemeProvider";
 import { LanguageProvider } from "./components/LanguageProvider";
+import { AuthProvider } from "./components/AuthProvider";
 
 const geist = Geist({
   variable: "--font-geist",
@@ -30,9 +31,11 @@ export default function RootLayout({
       {/* Background color comes from globals.css (html/body) so overscroll
           matches the theme; the aurora gradient is a fixed body::before layer. */}
       <body className="min-h-full antialiased">
-        <LanguageProvider>
-          <ThemeProvider>{children}</ThemeProvider>
-        </LanguageProvider>
+        <AuthProvider>
+          <LanguageProvider>
+            <ThemeProvider>{children}</ThemeProvider>
+          </LanguageProvider>
+        </AuthProvider>
       </body>
     </html>
   );
