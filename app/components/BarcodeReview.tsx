@@ -1,8 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import type { MealAnalysis, RiskLevel } from '../types';
-import type { OffProduct } from '../lib/openFoodFacts';
+import type { MealAnalysis, Nutriments, RiskLevel } from '../types';
 import { nutritionForServing } from '../lib/openFoodFacts';
 import { CUSTOM_PREFIX } from '../lib/allergens';
 import { nonMandatoryUserAllergens, isMandatoryInRegion, type RegionId } from '../lib/regions';
@@ -27,9 +26,12 @@ function round1(v: number | undefined, f: number): number | undefined {
  * the product, the code-computed allergen verdict, region-specific label warnings, and the
  * nutrition for an adjustable serving (defaults to 100 g). No AI call is involved. On save
  * it hands back the analysis with nutrition recomputed for the chosen serving.
+ *
+ * Works for products from Open Food Facts AND from a previous photo of mine (identified by
+ * `analysis.barcodeProduct.source`): everything is read off `barcodeProduct`, not a raw OFF
+ * payload, so the same screen serves both without a network dependency.
  */
 export function BarcodeReview({
-  product,
   analysis,
   allergies,
   region,
@@ -39,7 +41,6 @@ export function BarcodeReview({
   onRescan,
   onCancel,
 }: {
-  product: OffProduct;
   analysis: MealAnalysis;
   allergies: string[];
   region: RegionId;
@@ -49,9 +50,11 @@ export function BarcodeReview({
   onRescan: () => void;
   onCancel: () => void;
 }) {
-  const [grams, setGrams] = useState<number>(analysis.barcodeProduct?.servingGrams ?? 100);
+  const bp = analysis.barcodeProduct;
+  const fromPhoto = bp?.source === 'user_photo';
+  const [grams, setGrams] = useState<number>(bp?.servingGrams ?? 100);
 
-  const n = product.nutriments;
+  const n: Nutriments = bp?.nutrimentsPer100g ?? {};
   const f = grams / 100;
   const { calories, macros } = useMemo(() => nutritionForServing(n, grams), [n, grams]);
   const sugars = round1(n.sugars_100g, f);
@@ -90,19 +93,32 @@ export function BarcodeReview({
       </header>
 
       <main className="max-w-lg mx-auto px-4 py-6 space-y-4 pb-28">
+        {/* Source banner: be explicit when this came from a previous photo, not OFF. */}
+        {fromPhoto && (
+          <div className="bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-900 rounded-2xl px-4 py-3 flex items-start gap-2.5">
+            <span className="text-lg flex-shrink-0">📸</span>
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-blue-800 dark:text-blue-300">{t('scan.fromPhoto.title')}</p>
+              <button onClick={onRescan} className="press text-xs font-semibold text-blue-700 dark:text-blue-400 underline mt-0.5">
+                {t('scan.fromPhoto.correct')}
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Product identity */}
         <div className="bg-white dark:bg-gray-900 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-800 p-5 flex gap-4 items-center">
-          {product.imageUrl ? (
+          {bp?.imageUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={product.imageUrl} alt="" className="w-20 h-20 rounded-xl object-cover border border-gray-200 dark:border-gray-700 flex-shrink-0" />
+            <img src={bp.imageUrl} alt="" className="w-20 h-20 rounded-xl object-cover border border-gray-200 dark:border-gray-700 flex-shrink-0" />
           ) : (
-            <span className="icon-tile w-20 h-20 bg-gray-100 dark:bg-gray-800 text-3xl flex-shrink-0 shadow-none">🏷️</span>
+            <span className="icon-tile w-20 h-20 bg-gray-100 dark:bg-gray-800 text-3xl flex-shrink-0 shadow-none">{fromPhoto ? '📸' : '🏷️'}</span>
           )}
           <div className="min-w-0">
-            <p className="font-bold text-gray-900 dark:text-gray-100 leading-tight">{product.name || t('scan.result.unnamed')}</p>
-            {product.brand && <p className="text-sm text-gray-500 dark:text-gray-400">{product.brand}</p>}
-            {product.quantity && <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">{product.quantity}</p>}
-            <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1 tabular-nums">#{product.barcode}</p>
+            <p className="font-bold text-gray-900 dark:text-gray-100 leading-tight">{bp?.name || t('scan.result.unnamed')}</p>
+            {bp?.brand && <p className="text-sm text-gray-500 dark:text-gray-400">{bp.brand}</p>}
+            {bp?.quantity && <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">{bp.quantity}</p>}
+            <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1 tabular-nums">#{bp?.barcode}</p>
           </div>
         </div>
 
@@ -197,7 +213,7 @@ export function BarcodeReview({
           onClick={onRescan}
           className="press w-full py-2.5 text-sm font-medium text-gray-500 dark:text-gray-400 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800"
         >
-          🔄 {t('scan.rescan')}
+          🔄 {fromPhoto ? t('scan.fromPhoto.correct') : t('scan.rescan')}
         </button>
       </main>
 

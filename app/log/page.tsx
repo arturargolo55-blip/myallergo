@@ -27,8 +27,9 @@ import { compressImage } from '../lib/image';
 import { computeProgress } from '../lib/analysis';
 import { BarcodeScanner } from '../components/BarcodeScanner';
 import { BarcodeReview } from '../components/BarcodeReview';
-import { lookupProduct, type BarcodeLookupError } from '../lib/barcode';
-import { buildBarcodeAnalysis, type OffProduct } from '../lib/openFoodFacts';
+import { resolveScan, type BarcodeLookupError } from '../lib/barcode';
+import { storedProductFromAnalysis } from '../lib/openFoodFacts';
+import { productStore } from '../lib/productStore';
 import { getRegion, inferRegionFromLocale, type RegionId } from '../lib/regions';
 
 const MAX_IMAGE_SIZE_MB = 12; // generous: we downscale/compress client-side before upload
@@ -84,7 +85,13 @@ export default function LogPage() {
   const [showScanner, setShowScanner] = useState(false);
   const [barcodeLoading, setBarcodeLoading] = useState(false);
   const [barcodeError, setBarcodeError] = useState<BarcodeLookupError | null>(null);
-  const [scanned, setScanned] = useState<{ product: OffProduct; analysis: MealAnalysis } | null>(null);
+  const [scanned, setScanned] = useState<MealAnalysis | null>(null);
+  // Not-found fallback: the scanned barcode is carried into the label-photo flow, then the
+  // extracted product is saved to the local store so the next scan is served instantly.
+  const [needsPhoto, setNeedsPhoto] = useState<{ barcode: string; reason: 'not_found' | 'no_data' } | null>(null);
+  const pendingBarcodeRef = useRef<string | null>(null);
+  // Open the photo picker once the form (which owns the file input) is actually mounted.
+  const [autoOpenPhoto, setAutoOpenPhoto] = useState(false);
 
   // Compression cache + analysis control (refs so they survive re-renders).
   const compressedRef = useRef<string | null>(null); // compressed JPEG dataURL for the current file
@@ -300,6 +307,17 @@ export default function LogPage() {
     const finalAnalysis: MealAnalysis = { ...res.analysis, detectedAllergens: matches, riskLevel: computeRiskLevel(matches) };
     setStep('build', 'done');
 
+    // If this photo came from a not-found/no-data scan, teach the product store so the
+    // next scan of this barcode is served instantly (no AI, no network).
+    if (pendingBarcodeRef.current) {
+      const barcode = pendingBarcodeRef.current;
+      pendingBarcodeRef.current = null;
+      const country = (navigator.language.split('-')[1] || '').toUpperCase() || undefined;
+      void productStore.put(
+        storedProductFromAnalysis(finalAnalysis, { barcode, name: mealName.trim(), language, country })
+      );
+    }
+
     const log: MealLog = { ...buildLog(getMealId(), photoData), analysis: finalAnalysis, analysisStatus: 'done' };
     localStorage.setItem(STORAGE_KEYS.LAST_SAVED, JSON.stringify({ id: log.id, at: Date.now() }));
     persistAndGo(log);
@@ -332,31 +350,46 @@ export default function LogPage() {
   };
 
   // ─── Barcode flow (no AI call) ──────────────────────────────────────────────
-  // A detected/typed barcode is looked up on Open Food Facts (cache first); the
-  // allergen verdict + nutrition are computed in code — never via the model.
+  // A detected/typed barcode resolves from my photographed-product store, then Open Food
+  // Facts; allergens + nutrition are computed in code — never via the model. A not-found
+  // (or no-data) product routes to the label-photo fallback instead of a dead-end error.
   const onBarcodeDetected = async (barcode: string) => {
     setShowScanner(false);
     setBarcodeError(null);
     setBarcodeLoading(true);
-    const res = await lookupProduct(barcode);
+    const res = await resolveScan(barcode, profile?.allergies ?? [], language);
     setBarcodeLoading(false);
-    if (!res.product) {
-      setBarcodeError(res.error ?? 'other');
-      return;
-    }
-    const analysis = buildBarcodeAnalysis(res.product, profile?.allergies ?? [], { lang: language });
-    setScanned({ product: res.product, analysis });
+    if (res.kind === 'local' || res.kind === 'off') setScanned(res.analysis);
+    else if (res.kind === 'needs_photo') setNeedsPhoto({ barcode: res.barcode, reason: res.reason });
+    else setBarcodeError(res.error);
+  };
+
+  // "Photograph the label" from the not-found screen or from a stored-product correction:
+  // carry the barcode into the photo flow and open the picker once the form is mounted.
+  const startPhotoForBarcode = (barcode: string) => {
+    pendingBarcodeRef.current = barcode;
+    setNeedsPhoto(null);
+    setScanned(null);
+    setAutoOpenPhoto(true);
   };
 
   const saveScanned = (analysis: MealAnalysis) => {
     if (saving) return;
     setSaving(true);
-    const product = scanned?.product;
-    const name = mealName.trim() || product?.name || product?.brand || t('scan.result.unnamed');
+    const bp = analysis.barcodeProduct;
+    const name = mealName.trim() || bp?.name || bp?.brand || t('scan.result.unnamed');
     const log: MealLog = { ...buildLog(getMealId(), undefined), mealName: name, analysis, analysisStatus: 'done' };
     localStorage.setItem(STORAGE_KEYS.LAST_SAVED, JSON.stringify({ id: log.id, at: Date.now() }));
     persistAndGo(log);
   };
+
+  // Once back on the form (file input mounted), open the picker for the carried barcode.
+  useEffect(() => {
+    if (autoOpenPhoto && !scanned && !needsPhoto) {
+      setAutoOpenPhoto(false);
+      fileInputRef.current?.click();
+    }
+  }, [autoOpenPhoto, scanned, needsPhoto]);
 
   // Warn on tab close / browser back while analyzing; cancel on back.
   useEffect(() => {
@@ -380,18 +413,24 @@ export default function LogPage() {
 
   // Barcode result/review screen (no AI) — replaces the form while a scan is open.
   if (scanned) {
+    const barcode = scanned.barcodeProduct?.barcode;
+    const fromPhoto = scanned.barcodeProduct?.source === 'user_photo';
     return (
       <BarcodeReview
-        product={scanned.product}
-        analysis={scanned.analysis}
+        analysis={scanned}
         allergies={profile.allergies ?? []}
         region={region}
         t={t}
         saving={saving}
         onSave={saveScanned}
         onRescan={() => {
-          setScanned(null);
-          setShowScanner(true);
+          // From a previous photo → re-photograph the label to correct it.
+          // From OFF → re-open the camera scanner.
+          if (fromPhoto && barcode) startPhotoForBarcode(barcode);
+          else {
+            setScanned(null);
+            setShowScanner(true);
+          }
         }}
         onCancel={() => setScanned(null)}
       />
@@ -441,6 +480,36 @@ export default function LogPage() {
           <div className="bg-white dark:bg-gray-900 rounded-2xl px-8 py-6 flex flex-col items-center gap-3">
             <span className="w-8 h-8 rounded-full border-2 border-green-500 border-t-transparent motion-safe:animate-spin" aria-hidden />
             <p className="text-sm font-medium text-gray-700 dark:text-gray-300">{t('scan.lookingUp')}</p>
+          </div>
+        </div>
+      )}
+
+      {/* Not-found / no-data fallback: route to the label-photo flow, first-class. */}
+      {needsPhoto && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center px-6" onClick={() => setNeedsPhoto(null)}>
+          <div className="bg-white dark:bg-gray-900 rounded-2xl p-6 max-w-sm w-full space-y-4" onClick={(e) => e.stopPropagation()}>
+            <div className="text-4xl text-center">🔍</div>
+            <p className="text-sm text-gray-700 dark:text-gray-300 text-center">{t('scan.notInDb')}</p>
+            <div className="flex flex-col gap-2">
+              <button
+                onClick={() => startPhotoForBarcode(needsPhoto.barcode)}
+                className="cta-green press w-full text-white font-semibold py-3 rounded-xl text-sm flex items-center justify-center gap-2"
+              >
+                📷 {t('scan.photographLabel')}
+              </button>
+              <button
+                onClick={() => {
+                  setNeedsPhoto(null);
+                  setShowScanner(true);
+                }}
+                className="press w-full py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 text-sm font-medium hover:bg-gray-50 dark:hover:bg-gray-800"
+              >
+                🔄 {t('scan.rescan')}
+              </button>
+              <button onClick={() => setNeedsPhoto(null)} className="press w-full py-2 text-sm text-gray-500 dark:text-gray-400">
+                {t('scan.close')}
+              </button>
+            </div>
           </div>
         </div>
       )}

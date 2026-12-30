@@ -85,6 +85,10 @@ const pt = {
   'scan.unionNote': 'As etiquetas de alérgenos e os ingredientes divergiram — mostramos a união (mais segura).',
   'scan.notMandatoryShort': 'pode não constar no rótulo aqui',
   'scan.regionWarning': 'No/a {region}, estes alérgenos não têm declaração obrigatória no rótulo: {allergens}. Confira a lista completa de ingredientes.',
+  'scan.notInDb': 'Este produto ainda não está na base de dados — fotografe o rótulo e salvamos para a próxima vez.',
+  'scan.photographLabel': 'Fotografar o rótulo',
+  'scan.fromPhoto.title': 'De uma foto sua anterior — não do Open Food Facts.',
+  'scan.fromPhoto.correct': 'Fotografar o rótulo de novo para corrigir',
 
   // ── Region (mandatory-allergen list) ──
   'settings.region': 'Região (rótulos)',
@@ -95,6 +99,14 @@ const pt = {
   'region.CA': 'Canadá',
   'region.ANZ': 'Austrália/N. Zelândia',
   'region.JP': 'Japão',
+
+  // ── Debug / coverage (settings) ──
+  'settings.debug': 'Depuração / cobertura',
+  'debug.scansTotal': 'Leituras totais',
+  'debug.scansOff': 'Open Food Facts',
+  'debug.scansLocal': 'Minhas fotos',
+  'debug.scansFailed': 'Sem resultado',
+  'debug.productsStored': 'Produtos salvos',
 
   // ── Export / import data ──
   'settings.exportData': 'Exportar meus dados',
@@ -457,6 +469,10 @@ const en: typeof pt = {
   'scan.unionNote': 'The allergen tags and the ingredient text disagreed — we show the union (safer).',
   'scan.notMandatoryShort': 'may not be on the label here',
   'scan.regionWarning': 'In {region}, these allergens are not a mandatory label declaration: {allergens}. Check the full ingredient list.',
+  'scan.notInDb': 'This product isn’t in the database yet — photograph the label and we’ll save it for next time.',
+  'scan.photographLabel': 'Photograph the label',
+  'scan.fromPhoto.title': 'From a previous photo of yours — not Open Food Facts.',
+  'scan.fromPhoto.correct': 'Re-scan the label to correct it',
 
   // ── Region (mandatory-allergen list) ──
   'settings.region': 'Region (labels)',
@@ -467,6 +483,14 @@ const en: typeof pt = {
   'region.CA': 'Canada',
   'region.ANZ': 'Australia/N. Zealand',
   'region.JP': 'Japan',
+
+  // ── Debug / coverage (settings) ──
+  'settings.debug': 'Debug / coverage',
+  'debug.scansTotal': 'Total scans',
+  'debug.scansOff': 'Open Food Facts',
+  'debug.scansLocal': 'My photos',
+  'debug.scansFailed': 'No result',
+  'debug.productsStored': 'Products stored',
 
   // ── Export / import data ──
   'settings.exportData': 'Export my data',

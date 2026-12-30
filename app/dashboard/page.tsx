@@ -27,6 +27,8 @@ import remarkGfm from 'remark-gfm';
 import { analyzePatterns, analyzeReactionLog, askAI, buildUserContext, ChatMessage, reanalyzeMeal } from '../lib/ai';
 import { ALLERGENS, CUSTOM_PREFIX, migrateAllergies, needsMigration } from '../lib/allergens';
 import { REGIONS, getRegion, inferRegionFromLocale, type RegionId } from '../lib/regions';
+import { getScanStats, totalScans, type ScanStats } from '../lib/scanStats';
+import { productStore } from '../lib/productStore';
 import { formatAmount, shouldShowClarifyingQuestion } from '../lib/analysis';
 import { appendMessage, clearConversation, deleteConversation, loadConversation } from '../lib/chatStore';
 import { AnalysisEditor } from '../components/AnalysisEditor';
@@ -1754,6 +1756,9 @@ export default function DashboardPage() {
   const [disclaimer, setDisclaimer] = useState<'gate' | 'view' | null>(null);
   const [showImport, setShowImport] = useState(false);
   const [region, setRegionState] = useState<RegionId>('EU');
+  // Barcode coverage counters + captured-product count (settings debug section).
+  const [scanStats, setScanStats] = useState<ScanStats>({ off: 0, local: 0, failed: 0 });
+  const [productCount, setProductCount] = useState(0);
 
   const [editLog, setEditLog] = useState<MealLog | null>(null);
   const [editMode, setEditMode] = useState<'meal' | 'reaction' | null>(null);
@@ -1770,6 +1775,13 @@ export default function DashboardPage() {
   const [patternError, setPatternError] = useState<'missing_key' | 'other' | null>(null);
 
   const weekDays = useMemo(() => getWeekDays(), []);
+
+  // Refresh barcode coverage counters whenever the settings menu opens.
+  useEffect(() => {
+    if (!showThemeMenu) return;
+    setScanStats(getScanStats());
+    void productStore.list().then((l) => setProductCount(l.length));
+  }, [showThemeMenu]);
 
   useEffect(() => {
     const raw = localStorage.getItem(STORAGE_KEYS.PROFILE);
@@ -2279,6 +2291,20 @@ export default function DashboardPage() {
                     <span>⚖️</span>
                     <span>{t('settings.legal')}</span>
                   </button>
+                </div>
+
+                {/* Debug: real barcode coverage numbers (OFF vs my photos vs misses) */}
+                <div className="mt-3 pt-3 border-t border-gray-100 dark:border-gray-800">
+                  <p className="text-xs font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider mb-2">
+                    {t('settings.debug')}
+                  </p>
+                  <div className="px-3 py-2 rounded-xl bg-gray-50 dark:bg-gray-800 text-xs text-gray-600 dark:text-gray-300 space-y-1 tabular-nums">
+                    <div className="flex justify-between"><span>{t('debug.scansTotal')}</span><span className="font-semibold">{totalScans(scanStats)}</span></div>
+                    <div className="flex justify-between"><span>{t('debug.scansOff')}</span><span className="font-semibold">{scanStats.off}</span></div>
+                    <div className="flex justify-between"><span>{t('debug.scansLocal')}</span><span className="font-semibold">{scanStats.local}</span></div>
+                    <div className="flex justify-between"><span>{t('debug.scansFailed')}</span><span className="font-semibold">{scanStats.failed}</span></div>
+                    <div className="flex justify-between pt-1 border-t border-gray-200 dark:border-gray-700"><span>{t('debug.productsStored')}</span><span className="font-semibold">{productCount}</span></div>
+                  </div>
                 </div>
               </div>
             )}
